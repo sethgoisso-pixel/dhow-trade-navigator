@@ -190,6 +190,14 @@ describe("hub detour guard", () => {
     expect(r.hubNote).toContain("Tema");
     expect(r.distanceKm).toBeLessThan(1000);
   });
+  it("ignores a hub that is the origin itself (Mombasa to Kampala goes via Nairobi)", () => {
+    const r = estimateRoutes({ origin: "Mombasa", destination: "Kampala", weight: 23, volume: 66, declaredValue: 18000, cargoType: "cotton" } as never, "Mombasa");
+    if (!r.ok) throw new Error("unexpected");
+    expect(r.hub.name).toBe("Nairobi");
+    const r2 = estimateRoutes({ origin: "Mombasa", destination: "Kampala", weight: 23, volume: 66, declaredValue: 18000, cargoType: "cotton" } as never, "Kampala");
+    if (!r2.ok) throw new Error("unexpected");
+    expect(r2.hub.name).toBe("Nairobi");
+  });
   it("keeps a sensible hub and long-haul defaults untouched", () => {
     const a = estimateRoutes({ origin: "Douala, Cameroon", destination: "Cotonou, BJ", ...cargo } as never, "Lagos");
     if (!a.ok) throw new Error("unexpected");

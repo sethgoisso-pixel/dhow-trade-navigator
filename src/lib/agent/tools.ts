@@ -377,7 +377,9 @@ export function estimateRoutes(f: CargoForm, hubName?: string, sea?: SeaState) {
   const o = lookupCity(f.origin);
   const d = lookupCity(f.destination);
   if (!o || !d) return { ok: false as const, unknown: [!o ? f.origin : null, !d ? f.destination : null].filter(Boolean) as string[] };
-  const hubCity = hubName ? lookupCity(hubName) : null;
+  // A hub that is the origin or the destination itself is no hub (the model sometimes names the loading port): use the default hub and the detour guard.
+  const named = hubName ? lookupCity(hubName) : null;
+  const hubCity = named && named.code !== o.code && named.code !== d.code ? named : null;
   const m = routeModel(f, o, d, hubCity ?? undefined);
   const exposure = chokepoints(o, d, m.hub);
   const exposed = CHOKE_ID.filter((c) => exposure.some((e) => e.includes(c.match)));
