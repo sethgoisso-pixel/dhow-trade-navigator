@@ -56,6 +56,32 @@ describe("Gemini chain", () => {
     await expect(callGeminiChain("k", ["google/a", "google/b"], req, meter, fast)).rejects.toThrow("did not answer in time");
     expect(urls.length).toBe(0);
   });
+  it("asks the next model in parallel when the first one is slow, and keeps the first good answer", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      if (url.includes("/a:")) { await new Promise((r) => setTimeout(r, 300)); return ok('{"from":"a"}'); }
+      return ok('{"from":"b"}');
+    }) as never;
+    const meter = { calls: 0, inputTokens: 0, outputTokens: 0 } as { calls: number; inputTokens: number; outputTokens: number; model?: string };
+    expect(await callGeminiChain("k", ["google/a", "google/b"], req, meter, { backoffMs: 1, hedgeMs: 20 })).toEqual({ from: "b" });
+    expect(meter.model).toBe("google/b");
+    expect(urls.length).toBe(2);
+  });
+  it("does not start a second call when the first answers quickly", async () => {
+    const urls = script([ok()]);
+    await callGeminiChain("k", ["google/a", "google/b"], req, undefined, { backoffMs: 1, hedgeMs: 500 });
+    expect(urls.length).toBe(1);
+  });
+  it("still fails over normally when both parallel calls fail", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      await new Promise((r) => setTimeout(r, 40));
+      return urls.length > 4 ? ok() : new Response("x", { status: 503 });
+    }) as never;
+    expect(await callGeminiChain("k", ["google/a", "google/b"], req, undefined, { backoffMs: 1, hedgeMs: 10 })).toEqual({ action: "finish" });
+  });
   it("treats a timeout as temporary", async () => {
     script([new Error("The operation was aborted due to timeout"), ok()]);
     expect(await callGeminiChain("k", ["google/a"], req, undefined, fast)).toEqual({ action: "finish" });

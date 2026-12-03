@@ -82,8 +82,41 @@ export async function callGeminiJSON(
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * One attempt with a safety net for slow answers: if the model has not answered after `hedgeMs`, the next model is asked the same thing at the same time
+ * and the first good answer wins (the slower call is simply ignored). Fast answers never start the second call.
+ */
+async function hedgedCall(
+  apiKey: string,
+  model: string,
+  backup: string | undefined,
+  req: { instructions: string; input: string; schema: unknown },
+  meter: GeminiMeter | undefined,
+  timeoutMs: number,
+  hedgeMs: number,
+): Promise<{ out: unknown; model: string }> {
+  const run = (m: string) => callGeminiJSON(apiKey, m, req, meter, timeoutMs).then((out) => ({ out, model: m }));
+  const first = run(model);
+  if (!backup || hedgeMs <= 0) return first;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const early = await Promise.race([
+    first.then(() => "done", () => "done"),
+    new Promise<string>((resolve) => { timer = setTimeout(() => resolve("slow"), hedgeMs); }),
+  ]);
+  clearTimeout(timer);
+  if (early === "done") return first;
+  const second = run(backup);
+  try {
+    return await Promise.any([first, second]);
+  } catch (e) {
+    // Both failed: report the failure of the main model so that the retry rules apply to it.
+    throw (e instanceof AggregateError ? e.errors[0] : e) ?? e;
+  }
+}
+
+/**
  * Tries the models in order. A temporary failure (HTTP 5xx, timeout, incomplete answer) is retried up to 3 times in total on the same model
- * (1.5 s then 3 s of waiting), and the whole analysis stops trying after a time budget (default 60 s) so that the built-in tools take over quickly;
+ * (1.5 s then 3 s of waiting), and the whole analysis stops trying after a time budget (default 50 s) so that the built-in tools take over quickly;
+ * an answer that takes longer than 7 s also asks the next model in parallel (the first good answer wins);
  * a quota (429) or unknown model (404) moves on to the next model; a configuration error (400/401/403) stops at once.
  * Every attempt is counted in the meter, and the meter records which model finally answered.
  */
@@ -92,18 +125,18 @@ export async function callGeminiChain(
   models: string[],
   req: { instructions: string; input: string; schema: unknown },
   meter?: GeminiMeter,
-  opts: { attempts?: number; timeoutMs?: number; backoffMs?: number; budgetMs?: number } = {},
+  opts: { attempts?: number; timeoutMs?: number; backoffMs?: number; budgetMs?: number; hedgeMs?: number } = {},
 ): Promise<unknown> {
   const attempts = opts.attempts ?? 3;
-  const deadline = meter ? (meter.deadlineAt ??= Date.now() + (opts.budgetMs ?? 60_000)) : Date.now() + (opts.budgetMs ?? 60_000);
+  const deadline = meter ? (meter.deadlineAt ??= Date.now() + (opts.budgetMs ?? 50_000)) : Date.now() + (opts.budgetMs ?? 50_000);
   let last: Error = new GeminiError("Google Gemini unavailable. The built-in tools remain available.", 0);
-  for (const model of models) {
+  for (const [mi, model] of models.entries()) {
     for (let a = 0; a < attempts; a++) {
       if (Date.now() > deadline) throw last instanceof GeminiError && last.status !== 0 ? last : new GeminiError("Google Gemini did not answer in time. The built-in tools remain available.", 0);
       try {
-        const out = await callGeminiJSON(apiKey, model, req, meter, opts.timeoutMs ?? 15_000);
-        if (meter) meter.model = model;
-        return out;
+        const won = await hedgedCall(apiKey, model, models[mi + 1], req, meter, opts.timeoutMs ?? 15_000, opts.hedgeMs ?? 7_000);
+        if (meter) meter.model = won.model;
+        return won.out;
       } catch (e) {
         last = e instanceof Error ? e : new GeminiError("Google Gemini unavailable.", 0);
         const status = e instanceof GeminiError ? e.status : 0;
