@@ -42,6 +42,8 @@ const ALIASES: { re: RegExp; prefixes: string[] }[] = [
   { re: /\bcement\b/, prefixes: ["252329", "252310"] },
   { re: /pineapple/, prefixes: ["080430"] },
   { re: /\bmango/, prefixes: ["080450"] },
+  // Complete motorcycles go to 8711 (not tyres 4011.40 or parts 8714) unless the query is about parts, tyres or accessories.
+  { re: /^(?!.*\b(?:parts?|spares?|accessor\w*|tyres?|tires?|helmets?|batter\w*)\b).*\b(?:motorcycles?|motos?|mopeds?|scooters?)\b/, prefixes: ["8711"] },
 ];
 const SYN: Record<string, string[]> = {
   solar: ["photovoltaic", "photosensitive"],
@@ -187,6 +189,14 @@ export function searchHS(rawQuery: string, k = 5): HsHit[] {
     const c = normalizeHs(direct[0]);
     const row = ds.find((d) => d.code === c);
     if (row) out.push({ code: formatHs(row.code), description: row.description, score: 1 });
+  }
+  // A motorcycle with a stated engine size has one exact subheading in 8711: the HS split is 50 / 250 / 500 / 800 cc, and electric is separate.
+  const ccMatch = /\b(\d{2,4})\s?(?:cc|cm3|cm³)\b/i.exec(query);
+  if (ccMatch && /\b(?:motorcycles?|motos?|mopeds?|scooters?)\b/i.test(query) && !/\b(?:parts?|spares?|accessor\w*|tyres?|tires?)\b/i.test(query)) {
+    const cc = Number(ccMatch[1]);
+    const code = /\belectric\b/i.test(query) ? "871160" : cc <= 50 ? "871110" : cc <= 250 ? "871120" : cc <= 500 ? "871130" : cc <= 800 ? "871140" : "871150";
+    const row = ds.find((d) => d.code === code);
+    if (row && !out.some((o) => o.code === formatHs(row.code))) out.push({ code: formatHs(row.code), description: row.description, score: 1 });
   }
   const q = new Set<string>();
   const fixed: string[] = [];

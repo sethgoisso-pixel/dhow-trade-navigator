@@ -181,6 +181,22 @@ describe("chokepoint exposure", () => {
   });
 });
 
+describe("HS search for motorcycles", () => {
+  it("ranks complete motorcycles in 8711 before tyres and parts", () => {
+    for (const q of ["motorcycles", "motos", "motorcycle 125cc"]) expect(searchHS(q, 3)[0]!.code.startsWith("8711")).toBe(true);
+  });
+  it("picks the subheading by engine size", () => {
+    expect(searchHS("125cc motorcycles", 3)[0]!.code).toBe("8711.20");
+    expect(searchHS("motorcycle 50 cc", 3)[0]!.code).toBe("8711.10");
+    expect(searchHS("motorcycles 400cc", 3)[0]!.code).toBe("8711.30");
+    expect(searchHS("electric motorcycle 3000 cc", 3)[0]!.code).toBe("8711.60");
+  });
+  it("keeps parts and tyres out of the 8711 preference", () => {
+    expect(searchHS("motorcycle parts", 3)[0]!.code).toBe("8714.10");
+    expect(searchHS("motorcycle tyres", 3)[0]!.code).toBe("4011.40");
+  });
+});
+
 describe("hub detour guard", () => {
   const cargo = { weight: 20, volume: 40, declaredValue: 20000, cargoType: "bananas" };
   it("replaces a hub beyond the destination on a short African leg", () => {

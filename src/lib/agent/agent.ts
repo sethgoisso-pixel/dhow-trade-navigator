@@ -24,6 +24,8 @@ export type ToolArgs = { query?: string; hs_code?: string; duty_rate_percent?: n
 
 type State = {
   hs?: HsHit;
+  /** Alternatives of the last search_hs_code call: a code the model picks from them keeps its own match score. */
+  hits?: HsHit[];
   hub?: ResolvedCity;
   routes?: Extract<ReturnType<typeof estimateRoutes>, { ok: true }>;
   duty?: ReturnType<typeof checkDutyRate>;
@@ -46,10 +48,14 @@ export function runTool(name: ToolName, a: ToolArgs, ctx: Ctx): { ok: boolean; s
         return { ok: true, summary: `${r.name}, ${r.country} (${r.code}), region ${r.region}`, result: { name: r.name, country: r.country, locode: r.code, region: r.region, lat: r.lat, lng: r.lng } };
       }
       case "search_hs_code": {
-        const hits = searchHS(a.query ?? form.cargoType, 5);
+        const q = a.query ?? form.cargoType;
+        // The model describes the product only; an engine size written in the cargo description still counts (125cc motorcycles).
+        const cc = /\b\d{2,4}\s?(?:cc|cm3|cm³)\b/i.test(q) ? "" : (/\b\d{2,4}\s?(?:cc|cm3|cm³)\b/i.exec(form.cargoType)?.[0] ?? "");
+        const hits = searchHS(cc ? `${q} ${cc}` : q, 5);
         const top = hits[0];
         if (!top) return { ok: false, summary: `No HS subheading matches "${a.query ?? ""}"`, result: [] };
         state.hs = top;
+        state.hits = hits;
         return { ok: true, summary: `${top.code} (match ${top.score.toFixed(2)}) ${clip(top.description, 70)}; ${hits.length - 1} alternatives`, result: hits };
       }
       case "screen_compliance": {
@@ -75,7 +81,7 @@ export function runTool(name: ToolName, a: ToolArgs, ctx: Ctx): { ok: boolean; s
         if (!raw) return { ok: false, summary: "Needs an HS code: call search_hs_code first", result: null };
         if (!isKnownHs(raw)) return { ok: false, summary: `HS ${raw} is not in the HS-2022 list`, result: null };
         const code = formatHs(normalizeHs(raw));
-        if (!state.hs || state.hs.code !== code) state.hs = { code, description: hsDescription(code) ?? "", score: state.hs?.score ?? 0.5 };
+        if (!state.hs || state.hs.code !== code) state.hs = { code, description: hsDescription(code) ?? "", score: state.hits?.find((h) => h.code === code)?.score ?? 0.5 };
         const duty = checkDutyRate(dest.country, a.duty_rate_percent ?? 10);
         state.duty = duty;
         const freightUsd = state.routes?.options.find((o) => o.key === "C")?.cost;
